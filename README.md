@@ -41,8 +41,26 @@ python send_image.py pic.png --port COM3
 | `--rotate 90` | 順時針旋轉 |
 | `--dither auto\|on\|off` | 照片用 on，文字和圖示用 off |
 | `--preview out.png --no-send` | 只轉換並存預覽圖 |
+| `--no-wait` | 連不上就直接結束 |
+
+連接埠不見時會一直等，重新接上後自動把整張圖重傳一次。
 
 圖片只放在板子的 RAM，不寫入 flash。傳輸協定寫在 `eink_receiver/eink_receiver.ino` 開頭。
+
+## 輪播
+
+雙擊 `rotate_images.bat`，會依檔名順序輪流顯示 `pics/` 裡的圖片，預設每 10 分鐘換一張，按 Ctrl+C 停止。執行中可以隨時增減圖片。
+
+```
+rotate_images.bat --minutes 30 --full
+rotate_images.bat --shuffle --port COM5
+```
+
+間隔最短 3 分鐘，避免三色面板老化過快。
+
+| 無住生心 | 面對它、接受它、處理它、放下它 |
+|---|---|
+| ![無住生心](pics/1_wuzhu.png) | ![面對它、接受它、處理它、放下它](pics/2_fangxia.png) |
 
 ## 內容
 

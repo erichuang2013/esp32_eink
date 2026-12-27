@@ -7,6 +7,7 @@
 
 需要：pip install pillow pyserial
 板子要先燒錄 eink_receiver 韌體（flash_receiver.bat）。
+連接埠不見時會一直等，重新接上後自動傳送。
 """
 import argparse
 import struct
@@ -19,6 +20,8 @@ from PIL import Image, ImageOps
 W, H = 296, 128
 WHITE, BLACK, RED = 0, 1, 2
 PALETTE = [(255, 255, 255), (0, 0, 0), (255, 0, 0)]
+RETRY_SECONDS = 1
+MAX_FAILURES = 3  # 連得上但傳送失敗時，最多試幾次
 PREVIEW = [(226, 227, 220), (38, 38, 40), (176, 42, 38)]
 
 
@@ -83,25 +86,70 @@ def wait_line(ser, prefixes, timeout):
     return None
 
 
-def send(port, payload, full):
+class Disconnected(Exception):
+    """連接埠不存在、被占用，或傳送途中斷線。"""
+
+    def __init__(self, message, was_open):
+        super().__init__(message)
+        self.was_open = was_open
+
+
+def available_ports():
+    from serial.tools import list_ports
+    return "、".join(sorted(p.device for p in list_ports.comports())) or "沒有"
+
+
+def send(port, payload, full, wait=True):
+    """傳送一張圖。wait=True 時，斷線會等到重新接上，再從頭傳一次。"""
     try:
-        import serial
+        import serial  # noqa: F401
     except ImportError:
         raise RuntimeError("缺少 pyserial，請執行：pip install pyserial")
+    failures, waiting = 0, False
+    while True:
+        try:
+            return send_once(port, payload, full)
+        except Disconnected as e:
+            if not wait:
+                raise RuntimeError(f"無法使用 {port}（目前可用：{available_ports()}）。"
+                                   f"請確認 USB 線，並關閉序列埠監控視窗。\n{e}")
+            if e.was_open or not waiting:
+                print(f"{port} 斷線或無法開啟（目前可用：{available_ports()}）。"
+                      "等待重新連線，接上後會自動傳送，Ctrl+C 取消...")
+            waiting, failures = True, 0
+            time.sleep(RETRY_SECONDS)
+        except RuntimeError as e:
+            # 連得上但沒成功，例如板子正在重開機；多試幾次就好
+            waiting = False
+            failures += 1
+            if failures >= MAX_FAILURES:
+                raise
+            print(f"{e}\n重試（{failures}/{MAX_FAILURES - 1}）...")
+            time.sleep(RETRY_SECONDS)
+
+
+def send_once(port, payload, full):
+    import serial
     ser = serial.Serial()
     ser.port, ser.baudrate = port, 115200
     ser.timeout, ser.write_timeout = 0.5, 10
     ser.dtr = ser.rts = False  # 避免開啟連接埠時讓板子重置
+    was_open = False
     try:
         ser.open()
-    except serial.SerialException as e:
-        raise RuntimeError(f"無法開啟 {port}。請關閉序列埠監控視窗，並確認連接埠編號。\n{e}")
-    try:
-        with ser:
-            transfer(ser, payload, full)
+        was_open = True
+        print(f"已連上 {port}")
+        transfer(ser, payload, full)
     except serial.SerialTimeoutException:
-        raise RuntimeError(f"資料送不進 {port}，板子沒有在接收。\n"
-                           "請重新執行 flash_receiver.bat 燒錄最新的接收韌體，再按一下板子的 RESET。")
+        raise RuntimeError(f"資料送不進 {port}，板子沒有在接收。"
+                           "如果一直這樣，請重新執行 flash_receiver.bat，再按一下 RESET。")
+    except OSError as e:  # SerialException 也是 OSError
+        raise Disconnected(str(e), was_open)
+    finally:
+        try:
+            ser.close()
+        except OSError:
+            pass  # 裝置已經拔掉
 
 
 def transfer(ser, payload, full):
@@ -136,6 +184,7 @@ def main():
                    help="on 適合照片，off 適合文字與圖示")
     p.add_argument("--preview", metavar="PNG", help="另存三色預覽圖")
     p.add_argument("--no-send", action="store_true", help="只轉換，不傳送")
+    p.add_argument("--no-wait", action="store_true", help="連不上就直接結束，不等待重新連線")
     a = p.parse_args()
     try:
         codes, dither = to_three_colors(load(a.image, a.rotate, a.fit), a.dither)
@@ -146,9 +195,12 @@ def main():
             im.putdata([PREVIEW[c] for c in codes])
             im.resize((W * 4, H * 4), Image.Resampling.NEAREST).save(a.preview)
         if not a.no_send:
-            send(a.port, pack(codes, BLACK) + pack(codes, RED), a.full)
+            send(a.port, pack(codes, BLACK) + pack(codes, RED), a.full, not a.no_wait)
     except (OSError, RuntimeError) as e:
         print(f"錯誤：{e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\n已取消。")
         return 1
     return 0
 
