@@ -96,22 +96,30 @@ def send(port, payload, full):
         ser.open()
     except serial.SerialException as e:
         raise RuntimeError(f"無法開啟 {port}。請關閉序列埠監控視窗，並確認連接埠編號。\n{e}")
-    with ser:
-        for _ in range(10):
-            ser.write(b"EPD?")
-            if wait_line(ser, "EPD-READY", 1):
-                break
-        else:
-            raise RuntimeError("板子沒有回應。請先執行 flash_receiver.bat 燒錄接收韌體。")
-        mode = b"Q" if full else b"F"
-        ser.write(b"EPD!" + mode + struct.pack("<I", zlib.crc32(payload)) + payload)
-        if not wait_line(ser, "EPD-RECEIVED", 10):
-            raise RuntimeError("傳送逾時，板子沒有確認收到圖片。")
-        print("圖片已送達，螢幕刷新中...")
-        done = wait_line(ser, "EPD-DONE", 60)
-        if not done:
-            raise RuntimeError("等不到刷新完成的訊息。")
-        print(f"完成，刷新花了 {int(done.split()[1]) / 1000:.1f} 秒")
+    try:
+        with ser:
+            transfer(ser, payload, full)
+    except serial.SerialTimeoutException:
+        raise RuntimeError(f"資料送不進 {port}，板子沒有在接收。\n"
+                           "請重新執行 flash_receiver.bat 燒錄最新的接收韌體，再按一下板子的 RESET。")
+
+
+def transfer(ser, payload, full):
+    for _ in range(10):
+        ser.write(b"EPD?")
+        if wait_line(ser, "EPD-READY", 1):
+            break
+    else:
+        raise RuntimeError("板子沒有回應。請先執行 flash_receiver.bat 燒錄接收韌體。")
+    mode = b"Q" if full else b"F"
+    ser.write(b"EPD!" + mode + struct.pack("<I", zlib.crc32(payload)) + payload)
+    if not wait_line(ser, "EPD-RECEIVED", 10):
+        raise RuntimeError("傳送逾時，板子沒有確認收到圖片。")
+    print("圖片已送達，螢幕刷新中...")
+    done = wait_line(ser, "EPD-DONE", 60)
+    if not done:
+        raise RuntimeError("等不到刷新完成的訊息。")
+    print(f"完成，刷新花了 {int(done.split()[1]) / 1000:.1f} 秒")
 
 
 def main():

@@ -19,10 +19,11 @@
 
 ## 傳圖片到螢幕
 
-需要 Windows 與 Python 3。USB 線接板子的 CH343 埠。
+需要 Windows 與 Python 3。USB 線接哪個 Type-C 埠都可以（CH343 或 ESP32-C6 原生 USB），但不要同時接到兩台電腦或電源。
 
 1. 執行一次 `flash_receiver.bat`，燒錄接收韌體。
-2. 把 PNG 或 JPG 拖到 `send_image.bat` 上。
+2. 按一下板子的 RESET，等兩三秒。
+3. 把 PNG 或 JPG 拖到 `send_image.bat` 上。
 
 連接埠預設是 COM3。要改的話：`flash_receiver.bat COM5`、`send_image.bat pic.png --port COM5`。
 
@@ -51,6 +52,8 @@ python send_image.py pic.png --port COM3
 | `eink_motto/` | `flash_motto.bat` | 固定顯示格言；短按 BOOT 快刷，長按完整刷新 |
 | `eink_red_test/` | `flash_red_test.bat` | 三色測試圖 |
 | `eink_hello/` | `flash_eink.bat` | Hello World |
+
+除了 `eink_receiver`，其他程式的序列埠訊息只從 CH343 埠送出。
 
 `eink_emulator.html` 是瀏覽器版的螢幕模擬器。
 

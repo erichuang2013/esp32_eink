@@ -1,6 +1,6 @@
 // nanoESP32-C6 + 2.9" 黑白紅電子紙：序列埠圖片接收器
 // 圖片由電腦上的 send_image.py 傳來，只放在 RAM，不寫入 flash。
-// 接線與 eink_hello 相同。
+// 接線與 eink_hello 相同。兩個 Type-C 埠（CH343 與 ESP32-C6 原生 USB）都能用。
 //
 // 協定（115200 8N1）
 //   電腦 "EPD?"                                     -> 板子 "EPD-READY 296x128"
@@ -9,6 +9,7 @@
 //   資料為黑色 4736 bytes + 紅色 4736 bytes，橫向由左至右、由上而下，1 = 上色
 
 #include <SPI.h>
+#include <HWCDC.h>
 #include <esp_rom_crc.h>
 
 const int PIN_SCK = 21, PIN_MOSI = 19, PIN_CS = 18;
@@ -17,6 +18,9 @@ const int W = 296, H = 128;
 const size_t PLANE = W / 8 * H;
 
 uint8_t frame[PLANE * 2];
+
+HWCDC usbPort;          // ESP32-C6 原生 USB 埠；Serial 是 CH343 埠
+Stream *io = &Serial;   // 目前這張圖來自哪個埠，就回覆到哪個埠
 
 // 寫入溫度暫存器的假溫度（攝氏）。面板在高溫時用較短的波形，所以刷新較快。
 const uint8_t FAST_TEMP = 0x5A;  // 90，Waveshare 2.9" B V4 的快刷設定
@@ -41,7 +45,7 @@ bool waitIdle(uint32_t timeoutMs) {
   uint32_t t0 = millis();
   while (digitalRead(PIN_BUSY) == HIGH) {
     if (millis() - t0 > timeoutMs) {
-      Serial.println("Busy Timeout!");
+      io->println("Busy Timeout!");
       return false;
     }
     delay(5);
@@ -105,32 +109,34 @@ bool refresh(bool fast) {
 }
 
 bool readExact(uint8_t *dst, size_t n) {
-  Serial.setTimeout(3000);
-  return Serial.readBytes(dst, n) == n;
+  io->setTimeout(3000);
+  return io->readBytes(dst, n) == n;
 }
 
 void receiveImage() {
   uint8_t head[5];
   if (!readExact(head, sizeof(head)) || !readExact(frame, sizeof(frame))) {
-    Serial.println("EPD-ERROR timeout");
+    io->println("EPD-ERROR timeout");
     return;
   }
   uint32_t want = head[1] | head[2] << 8 | head[3] << 16 | (uint32_t)head[4] << 24;
   if (esp_rom_crc32_le(0, frame, sizeof(frame)) != want) {
-    Serial.println("EPD-ERROR crc");
+    io->println("EPD-ERROR crc");
     return;
   }
-  Serial.println("EPD-RECEIVED");
+  io->println("EPD-RECEIVED");
   uint32_t t0 = millis();
   if (refresh(head[0] != 'Q'))
-    Serial.printf("EPD-DONE %lu\n", (unsigned long)(millis() - t0));
+    io->printf("EPD-DONE %lu\n", (unsigned long)(millis() - t0));
   else
-    Serial.println("EPD-ERROR panel");
+    io->println("EPD-ERROR panel");
 }
 
 void setup() {
   Serial.setRxBufferSize(16384);
   Serial.begin(115200);
+  usbPort.setRxBufferSize(16384);
+  usbPort.begin();
   pinMode(PIN_CS, OUTPUT);
   digitalWrite(PIN_CS, HIGH);
   pinMode(PIN_DC, OUTPUT);
@@ -141,17 +147,23 @@ void setup() {
   Serial.println("EPD-READY 296x128");
 }
 
-void loop() {
-  static char last[4];
-  while (Serial.available()) {
+void poll(Stream &port, char last[4]) {
+  while (port.available()) {
     memmove(last, last + 1, 3);
-    last[3] = Serial.read();
+    last[3] = port.read();
     if (memcmp(last, "EPD?", 4) == 0) {
-      Serial.println("EPD-READY 296x128");
+      port.println("EPD-READY 296x128");
     } else if (memcmp(last, "EPD!", 4) == 0) {
-      memset(last, 0, sizeof(last));
+      memset(last, 0, 4);
+      io = &port;
       receiveImage();
     }
   }
+}
+
+void loop() {
+  static char lastUart[4], lastUsb[4];
+  poll(Serial, lastUart);
+  poll(usbPort, lastUsb);
   delay(2);
 }
